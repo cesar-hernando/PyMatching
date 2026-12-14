@@ -178,13 +178,18 @@ void pm_pybind::pybind_user_graph_methods(py::module &m, py::class_<pm::UserGrap
     });
     g.def(
         "decode",
-        [](pm::UserGraph &self, const py::array_t<uint64_t> &detection_events, bool enable_correlations) {
+        [](pm::UserGraph &self,
+           const py::array_t<uint64_t> &detection_events,
+           bool enable_correlations,
+           bool observable_subgraph_only) {
             std::vector<uint64_t> detection_events_vec(
                 detection_events.data(), detection_events.data() + detection_events.size());
-            auto &mwpm = enable_correlations ? self.get_mwpm_with_search_graph() : self.get_mwpm();
+            auto &mwpm = (enable_correlations || observable_subgraph_only) ? self.get_mwpm_with_search_graph()
+                                                                           : self.get_mwpm();
             auto obs_crossed = new std::vector<uint8_t>(self.get_num_observables(), 0);
             pm::total_weight_int weight = 0;
-            pm::decode_detection_events(mwpm, detection_events_vec, obs_crossed->data(), weight, enable_correlations);
+            pm::decode_detection_events(
+                mwpm, detection_events_vec, obs_crossed->data(), weight, enable_correlations, observable_subgraph_only);
             double rescaled_weight = (double)weight / mwpm.flooder.graph.normalising_constant;
 
             auto err_capsule = py::capsule(obs_crossed, [](void *x) {
@@ -196,10 +201,14 @@ void pm_pybind::pybind_user_graph_methods(py::module &m, py::class_<pm::UserGrap
             return res;
         },
         "detection_events"_a,
-        "enable_correlations"_a = false);
+        "enable_correlations"_a = false,
+        "observable_subgraph_only"_a = false);
     g.def(
         "decode_to_edges_array",
-        [](pm::UserGraph &self, const py::array_t<uint64_t> &detection_events, bool enable_correlations) {
+        [](pm::UserGraph &self,
+           const py::array_t<uint64_t> &detection_events,
+           bool enable_correlations,
+           bool observable_subgraph_only) {
             auto &mwpm = self.get_mwpm_with_search_graph();
             std::vector<uint64_t> detection_events_vec(
                 detection_events.data(), detection_events.data() + detection_events.size());
@@ -210,13 +219,16 @@ void pm_pybind::pybind_user_graph_methods(py::module &m, py::class_<pm::UserGrap
             } else {
                 pm::decode_detection_events_to_edges(mwpm, detection_events_vec, *edges);
             }
+            if (observable_subgraph_only)
+                pm::filter_edges_to_observable_subgraph(mwpm, *edges);
             auto num_edges = edges->size() / 2;
             auto edges_arr = pm_pybind::vec_to_array<int64_t>(edges);
             edges_arr.resize({(py::ssize_t)num_edges, (py::ssize_t)2});
             return edges_arr;
         },
         "detection_events"_a,
-        "enable_correlations"_a = false);
+        "enable_correlations"_a = false,
+        "observable_subgraph_only"_a = false);
     g.def(
         "decode_to_matched_detection_events_array",
         [](pm::UserGraph &self, const py::array_t<uint64_t> &detection_events) {
@@ -250,7 +262,8 @@ void pm_pybind::pybind_user_graph_methods(py::module &m, py::class_<pm::UserGrap
            const py::array_t<uint8_t> &shots,
            bool bit_packed_shots,
            bool bit_packed_predictions,
-           bool enable_correlations) {
+           bool enable_correlations,
+           bool observable_subgraph_only) {
             if (shots.ndim() != 2)
                 throw std::invalid_argument(
                     "`shots` array should have two dimensions, not " + std::to_string(shots.ndim()));
@@ -285,7 +298,8 @@ void pm_pybind::pybind_user_graph_methods(py::module &m, py::class_<pm::UserGrap
             py::array_t<double> weights = py::array_t<double>(shots.shape(0));
             auto ws = weights.mutable_unchecked<1>();
 
-            auto &mwpm = enable_correlations ? self.get_mwpm_with_search_graph() : self.get_mwpm();
+            auto &mwpm = (enable_correlations || observable_subgraph_only) ? self.get_mwpm_with_search_graph()
+                                                                           : self.get_mwpm();
             std::vector<uint64_t> detection_events;
 
             // Vector used to extract predicted observables when decoding if bit_packed_predictions is true
@@ -314,7 +328,12 @@ void pm_pybind::pybind_user_graph_methods(py::module &m, py::class_<pm::UserGrap
                 if (bit_packed_predictions) {
                     std::fill(temp_predictions.begin(), temp_predictions.end(), 0);
                     pm::decode_detection_events(
-                        mwpm, detection_events, temp_predictions.data(), solution_weight, enable_correlations);
+                        mwpm,
+                        detection_events,
+                        temp_predictions.data(),
+                        solution_weight,
+                        enable_correlations,
+                        observable_subgraph_only);
                     // bitpack the predictions
                     for (size_t k = 0; k < temp_predictions.size(); k++) {
                         size_t arr_idx = k >> 3;
@@ -326,7 +345,8 @@ void pm_pybind::pybind_user_graph_methods(py::module &m, py::class_<pm::UserGrap
                         detection_events,
                         predictions_ptr + (num_observable_bytes * i),
                         solution_weight,
-                        enable_correlations);
+                        enable_correlations,
+                        observable_subgraph_only);
                 }
                 ws(i) = (double)solution_weight / mwpm.flooder.graph.normalising_constant;
                 detection_events.clear();
@@ -337,7 +357,8 @@ void pm_pybind::pybind_user_graph_methods(py::module &m, py::class_<pm::UserGrap
         "shots"_a,
         "bit_packed_shots"_a = false,
         "bit_packed_predictions"_a = false,
-        "enable_correlations"_a = false);
+        "enable_correlations"_a = false,
+        "observable_subgraph_only"_a = false);
     g.def(
         "decode_to_matched_detection_events_dict",
         [](pm::UserGraph &self, const py::array_t<uint64_t> &detection_events) {

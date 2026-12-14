@@ -60,12 +60,29 @@ MatchingResult decode_detection_events_for_up_to_64_observables(
 /// existing uint8_t array with at least `mwpm.flooder.graph.num_observables' elements,
 /// the pointer to the first element of which is passed as the `obs_begin_ptr' argument.
 /// The weight of the MWPM solution is added to the `weight' argument.
+/// If `observable_subgraph_only' is true, the weight only counts the edges of the solution in the observable
+/// subgraph (see `observable_subgraph_node_mask'). This requires `mwpm' to contain a search flooder.
 void decode_detection_events(
     pm::Mwpm& mwpm,
     const std::vector<uint64_t>& detection_events,
     uint8_t* obs_begin_ptr,
     pm::total_weight_int& weight,
-    bool edge_correlations);
+    bool edge_correlations,
+    bool observable_subgraph_only = false);
+
+/// The observable subgraph is the union of the connected components of the matching graph that contain at least
+/// one edge flipping an observable, where components are found ignoring the boundary (and the boundary nodes of
+/// a UserGraph). Returns, for every node of the search graph, 1 if it is in the observable subgraph and 0
+/// otherwise. For a CSS memory experiment, these are the detectors of the same basis as the logical observable,
+/// e.g. the Z-type detectors for a Z memory. The mask is computed once and cached in the search graph.
+const std::vector<uint8_t>& observable_subgraph_node_mask(pm::Mwpm& mwpm);
+
+/// Removes from `edges' (pairs of nodes, with -1 for the boundary) the edges outside the observable subgraph.
+void filter_edges_to_observable_subgraph(pm::Mwpm& mwpm, std::vector<int64_t>& edges);
+
+/// Returns the sum of the current (possibly reweighted) weights of `edges' (pairs of nodes, with -1 for the
+/// boundary) in the search graph, with negative-weight edges counted as negative.
+pm::total_weight_int sum_of_search_graph_edge_weights(pm::Mwpm& mwpm, const std::vector<int64_t>& edges);
 
 /// Decode detection events using a Mwpm object and vector of detection event indices
 /// Returns the compressed edges in the matching: the pairs of detection events that are

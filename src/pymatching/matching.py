@@ -220,6 +220,7 @@ class Matching:
                *,
                return_weight: bool = False,
                enable_correlations: bool = False,
+               observable_subgraph_only: bool = False,
                **kwargs
                ) -> Union[np.ndarray, Tuple[np.ndarray, int]]:
         r"""
@@ -253,6 +254,13 @@ class Matching:
             the `pymatching.Matching` object must be configured from a `stim.Circuit` or
             `stim.DetectorErrorModel` with `enable_correlations=True`. For a description
             of the correlated matching algorithm, see https://arxiv.org/abs/1310.0863.
+            By default, False
+        observable_subgraph_only: bool, optional
+            If `observable_subgraph_only==True`, the returned solution weight counts
+            only the edges in the observable subgraph: the connected components of the matching graph
+            (ignoring the boundary and boundary nodes) that contain at least one edge with a fault id. For a
+            memory experiment in one basis these are the detectors of that basis, e.g. the Z-type detectors
+            for a Z memory. With `enable_correlations==True` as well, the edges keep their modified weights.
             By default, False
 
         Returns
@@ -338,7 +346,9 @@ class Matching:
         """
         detection_events = self._syndrome_array_to_detection_events(z)
         correction, weight = self._matching_graph.decode(
-            detection_events, enable_correlations=enable_correlations
+            detection_events,
+            enable_correlations=enable_correlations,
+            observable_subgraph_only=observable_subgraph_only,
         )
         if return_weight:
             return correction, weight
@@ -352,7 +362,8 @@ class Matching:
             return_weights: bool = False,
             bit_packed_shots: bool = False,
             bit_packed_predictions: bool = False,
-            enable_correlations: bool = False) -> Union[np.ndarray, Tuple[np.ndarray, np.ndarray]]:
+            enable_correlations: bool = False,
+            observable_subgraph_only: bool = False) -> Union[np.ndarray, Tuple[np.ndarray, np.ndarray]]:
         """
         Decode from a 2D `shots` array containing a batch of syndrome measurements. A faster
         alternative to using `pymatching.Matching.decode` and iterating over the shots in Python.
@@ -395,6 +406,13 @@ class Matching:
             the `pymatching.Matching` object must be configured from a `stim.Circuit` or
             `stim.DetectorErrorModel` with `enable_correlations=True`. For a description
             of the correlated matching algorithm, see https://arxiv.org/abs/1310.0863.
+            By default, False
+        observable_subgraph_only: bool, optional
+            If `observable_subgraph_only==True`, the returned weights count
+            only the edges in the observable subgraph: the connected components of the matching graph
+            (ignoring the boundary and boundary nodes) that contain at least one edge with a fault id. For a
+            memory experiment in one basis these are the detectors of that basis, e.g. the Z-type detectors
+            for a Z memory. With `enable_correlations==True` as well, the edges keep their modified weights.
             By default, False
 
         Returns
@@ -452,7 +470,8 @@ class Matching:
             shots,
             bit_packed_predictions=bit_packed_predictions,
             bit_packed_shots=bit_packed_shots,
-            enable_correlations=enable_correlations
+            enable_correlations=enable_correlations,
+            observable_subgraph_only=observable_subgraph_only,
         )
         if return_weights:
             return predictions, weights
@@ -462,7 +481,8 @@ class Matching:
     def decode_to_edges_array(self,
                               syndrome: Union[np.ndarray, List[bool], List[int]],
                               *,
-                              enable_correlations: bool = False
+                              enable_correlations: bool = False,
+                              observable_subgraph_only: bool = False
                               ) -> np.ndarray:
         """
         Decode the syndrome `syndrome` using minimum-weight perfect matching, returning the edges in the
@@ -489,6 +509,12 @@ class Matching:
             `stim.DetectorErrorModel` with `enable_correlations=True`. For a description
             of the correlated matching algorithm, see https://arxiv.org/abs/1310.0863.
             By default, False
+        observable_subgraph_only: bool, optional
+            If `observable_subgraph_only==True`, only the edges of the solution in
+            the observable subgraph are returned: the connected components of the matching graph
+            (ignoring the boundary and boundary nodes) that contain at least one edge with a fault id. For a
+            memory experiment in one basis these are the detectors of that basis, e.g. the Z-type detectors
+            for a Z memory. By default, False
 
         Returns
         -------
@@ -520,7 +546,9 @@ class Matching:
         """
         detection_events = self._syndrome_array_to_detection_events(syndrome)
         return self._matching_graph.decode_to_edges_array(
-            detection_events, enable_correlations=enable_correlations
+            detection_events,
+            enable_correlations=enable_correlations,
+            observable_subgraph_only=observable_subgraph_only,
         )
 
     def decode_to_matched_dets_array(self,

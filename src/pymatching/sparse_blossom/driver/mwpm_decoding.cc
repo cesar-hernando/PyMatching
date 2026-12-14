@@ -198,7 +198,12 @@ void pm::decode_detection_events(
     const std::vector<uint64_t>& detection_events,
     uint8_t* obs_begin_ptr,
     pm::total_weight_int& weight,
-    bool edge_correlations) {
+    bool edge_correlations,
+    bool observable_subgraph_only) {
+    if (observable_subgraph_only && mwpm.flooder.graph.nodes.size() != mwpm.search_flooder.graph.nodes.size()) {
+        throw std::invalid_argument(
+            "Mwpm object does not contain search flooder, which is required for `observable_subgraph_only`.");
+    }
     if (edge_correlations) {
         // Edge correlations might also be called 2-pass matching. This is the slowest and
         // highest-accuracy reweighting rule for correlated decoding in which we first decode to edges,
@@ -241,10 +246,99 @@ void pm::decode_detection_events(
         weight = bit_packed_res.weight + mwpm.flooder.negative_weight_sum;
     }
 
+    if (observable_subgraph_only) {
+        // Decode again to edges, with the same (possibly reweighted) weights, and only count the edges in the
+        // observable subgraph. Shortest paths between matched detection events never cross the boundary, so
+        // each path lies in a single connected component.
+        std::vector<int64_t> edges;
+        decode_detection_events_to_edges(mwpm, detection_events, edges);
+        filter_edges_to_observable_subgraph(mwpm, edges);
+        weight = sum_of_search_graph_edge_weights(mwpm, edges);
+    }
+
     if (edge_correlations) {
         mwpm.flooder.graph.undo_reweights();
         mwpm.search_flooder.graph.undo_reweights();
     }
+}
+
+const std::vector<uint8_t>& pm::observable_subgraph_node_mask(pm::Mwpm& mwpm) {
+    auto& graph = mwpm.search_flooder.graph;
+    if (graph.observable_subgraph_node_mask.size() == graph.nodes.size())
+        return graph.observable_subgraph_node_mask;
+
+    const auto& is_boundary = mwpm.flooder.graph.is_user_graph_boundary_node;
+    auto boundary = [&](size_t i) {
+        return i < is_boundary.size() && is_boundary[i];
+    };
+
+    // Union-find over the nodes, ignoring the boundary and boundary nodes.
+    std::vector<size_t> parent(graph.nodes.size());
+    for (size_t i = 0; i < parent.size(); i++)
+        parent[i] = i;
+    auto find = [&](size_t x) {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    };
+    std::vector<uint8_t> has_observable_edge(graph.nodes.size(), 0);
+    for (size_t i = 0; i < graph.nodes.size(); i++) {
+        if (boundary(i))
+            continue;
+        auto& node = graph.nodes[i];
+        for (size_t k = 0; k < node.neighbors.size(); k++) {
+            if (!node.neighbor_observable_indices[k].empty())
+                has_observable_edge[i] = 1;
+            if (node.neighbors[k]) {
+                size_t j = node.neighbors[k] - &graph.nodes[0];
+                if (!boundary(j))
+                    parent[find(i)] = find(j);
+            }
+        }
+    }
+
+    std::vector<uint8_t> root_has_observable_edge(graph.nodes.size(), 0);
+    for (size_t i = 0; i < graph.nodes.size(); i++) {
+        if (has_observable_edge[i])
+            root_has_observable_edge[find(i)] = 1;
+    }
+    graph.observable_subgraph_node_mask.assign(graph.nodes.size(), 0);
+    for (size_t i = 0; i < graph.nodes.size(); i++) {
+        if (!boundary(i))
+            graph.observable_subgraph_node_mask[i] = root_has_observable_edge[find(i)];
+    }
+    return graph.observable_subgraph_node_mask;
+}
+
+void pm::filter_edges_to_observable_subgraph(pm::Mwpm& mwpm, std::vector<int64_t>& edges) {
+    const auto& mask = observable_subgraph_node_mask(mwpm);
+    size_t kept = 0;
+    for (size_t i = 0; i < edges.size() / 2; i++) {
+        int64_t u = edges[2 * i];
+        int64_t v = edges[2 * i + 1];
+        // An edge to a boundary node is in the subgraph of its other node.
+        if ((u >= 0 && mask[u]) || (v >= 0 && mask[v])) {
+            edges[2 * kept] = u;
+            edges[2 * kept + 1] = v;
+            kept++;
+        }
+    }
+    edges.resize(2 * kept);
+}
+
+pm::total_weight_int pm::sum_of_search_graph_edge_weights(pm::Mwpm& mwpm, const std::vector<int64_t>& edges) {
+    auto& graph = mwpm.search_flooder.graph;
+    pm::total_weight_int total = 0;
+    for (size_t i = 0; i < edges.size() / 2; i++) {
+        auto& u_node = graph.nodes[edges[2 * i]];
+        int64_t v = edges[2 * i + 1];
+        size_t idx = u_node.index_of_neighbor(v == -1 ? nullptr : &graph.nodes[v]);
+        pm::total_weight_int w = u_node.neighbor_weights[idx];
+        total += (u_node.neighbor_markers[idx] & pm::WEIGHT_SIGN) ? -w : w;
+    }
+    return total;
 }
 
 void pm::decode_detection_events_to_match_edges(pm::Mwpm& mwpm, const std::vector<uint64_t>& detection_events) {

@@ -490,3 +490,72 @@ def test_use_correlations_without_decompose_errors_raises_value_error(tmp_path):
         pymatching.Matching(dem, enable_correlations=True)
     with pytest.raises(ValueError):
         pymatching.Matching.from_detector_error_model_file(dem_file, enable_correlations=True)
+
+
+def _surface_code_circuit():
+    stim = pytest.importorskip("stim")
+    return stim.Circuit.generated(
+        "surface_code:rotated_memory_z",
+        distance=5,
+        rounds=5,
+        after_clifford_depolarization=0.006,
+        before_measure_flip_probability=0.006,
+        after_reset_flip_probability=0.006,
+        before_round_data_depolarization=0.006,
+    )
+
+
+def _observable_subgraph_nodes(m: Matching, num_detectors: int) -> np.ndarray:
+    g = m.to_networkx()
+    g.remove_nodes_from([n for n, d in g.nodes(data=True) if d["is_boundary"]])
+    seeds = {n for u, v, d in m.edges() if d["fault_ids"] for n in (u, v) if n is not None}
+    mask = np.zeros(num_detectors, dtype=bool)
+    for component in nx.connected_components(g):
+        if component & seeds:
+            mask[list(component)] = True
+    return mask
+
+
+def test_observable_subgraph_only_is_full_weight_for_single_component_graph():
+    m = Matching(repetition_code(7), error_probabilities=0.1)
+    m.add_boundary_edge(0, fault_ids={0}, error_probability=0.1)
+    syndromes = (np.random.default_rng(0).random((50, 7)) < 0.3).astype(np.uint8)
+    syndromes[syndromes.sum(axis=1) % 2 == 1, 0] ^= 1
+    predictions, weights = m.decode_batch(syndromes, return_weights=True)
+    sub_predictions, sub_weights = m.decode_batch(syndromes, return_weights=True, observable_subgraph_only=True)
+    assert np.array_equal(predictions, sub_predictions)
+    assert np.allclose(weights, sub_weights)
+
+
+@pytest.mark.parametrize("enable_correlations", [False, True])
+def test_observable_subgraph_only_counts_only_observable_sector(enable_correlations: bool):
+    circuit = _surface_code_circuit()
+    dem = circuit.detector_error_model(decompose_errors=True)
+    m = Matching.from_detector_error_model(dem, enable_correlations=enable_correlations)
+    in_subgraph = _observable_subgraph_nodes(m, dem.num_detectors)
+    assert 0 < in_subgraph.sum() < dem.num_detectors
+
+    shots = circuit.compile_detector_sampler(seed=0).sample(100).astype(np.uint8)
+    predictions, weights = m.decode_batch(shots, return_weights=True, enable_correlations=enable_correlations)
+    sub_predictions, sub_weights = m.decode_batch(
+        shots, return_weights=True, enable_correlations=enable_correlations, observable_subgraph_only=True
+    )
+    assert np.array_equal(predictions, sub_predictions)
+    assert np.all(sub_weights <= weights + 1e-9)
+
+    for shot, sub_weight in zip(shots[:20], sub_weights[:20]):
+        edges = m.decode_to_edges_array(shot, enable_correlations=enable_correlations)
+        sub_edges = m.decode_to_edges_array(
+            shot, enable_correlations=enable_correlations, observable_subgraph_only=True
+        )
+        expected = [tuple(e) for e in edges if in_subgraph[max(e)]]
+        assert sorted(map(tuple, sub_edges)) == sorted(expected)
+        _, single_weight = m.decode(
+            shot, return_weight=True, enable_correlations=enable_correlations, observable_subgraph_only=True
+        )
+        assert single_weight == pytest.approx(sub_weight)
+        if not enable_correlations:
+            # Without correlations, the weights are the prior edge weights.
+            weights_of = {frozenset((u, -1 if v is None else v)): d["weight"] for u, v, d in m.edges()}
+            prior = sum(weights_of[frozenset((u, v))] for u, v in sub_edges)
+            assert sub_weight == pytest.approx(prior, abs=1e-4)

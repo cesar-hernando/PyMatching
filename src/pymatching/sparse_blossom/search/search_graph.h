@@ -37,6 +37,8 @@ class SearchGraph {
     // Used to restore weights after reweighting.
     std::vector<PreviousWeight> previous_weights;
     std::map<size_t, std::vector<std::vector<ImpliedWeightUnconverted>>> edges_to_implied_weights_unconverted;
+    // observable_subgraph_node_mask[i] is 1 if node i is in the observable subgraph. Empty until first needed.
+    std::vector<uint8_t> observable_subgraph_node_mask;
 
     SearchGraph();
     explicit SearchGraph(size_t num_nodes);
